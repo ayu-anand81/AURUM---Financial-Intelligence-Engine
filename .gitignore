@@ -1,0 +1,22 @@
+
+# Python environment
+venv/
+.env
+__pycache__/
+*.py[cod]
+
+# Temporary files
+*.log
+check.py
+
+# Database and backups
+data/*.db
+data/*damaged*
+data/*backup*
+
+# Large downloaded NLP model
+models/financial_event_model/
+
+# Operating system and editor
+.DS_Store
+.vscode/
