@@ -1,4 +1,4 @@
-from src.database import get_latest_gold_price
+from src.database import create_table, get_latest_gold_price
 from fastapi import FastAPI, HTTPException
 from pathlib import Path
 import pandas as pd
@@ -84,3 +84,7 @@ def predict_gold_risk():
             status_code=500,
             detail=str(e)
         )
+        
+@app.on_event("startup")
+def initialize_database():
+    create_table()
