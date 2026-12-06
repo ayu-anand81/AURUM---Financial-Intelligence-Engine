@@ -1,3 +1,4 @@
+from src.database import get_latest_gold_price
 from fastapi import FastAPI, HTTPException
 from src.ingestion.market_feed import get_gold_price
 from pathlib import Path
@@ -22,8 +23,16 @@ def home():
 
 @app.get("/gold/latest")
 def latest_gold_price():
-    return get_gold_price()
+    result = get_latest_gold_price()
 
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No gold price records found."
+        )
+
+    return result
+    
 @app.get("/risk/predict")
 def predict_gold_risk():
     try:
