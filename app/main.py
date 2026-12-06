@@ -1,6 +1,5 @@
 from src.database import get_latest_gold_price
 from fastapi import FastAPI, HTTPException
-from src.ingestion.market_feed import get_gold_price
 from pathlib import Path
 import pandas as pd
 import joblib
