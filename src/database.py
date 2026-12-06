@@ -1,9 +1,7 @@
 
 import sqlite3
 import pandas as pd
-
 from pathlib import Path
-
 
 # --------------------------------------------------
 # DATABASE CONFIGURATION
@@ -11,16 +9,14 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = PROJECT_ROOT / "data" / "financial_data.db"
+BACKUP_PATH = PROJECT_ROOT / "data" / "gold_prices_backup.csv"
 
 
 def get_connection():
-    """Create and return a database connection."""
-
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA foreign_keys = ON")
-
     return conn
 
 
@@ -29,7 +25,6 @@ def get_connection():
 # --------------------------------------------------
 
 def create_table():
-
     conn = get_connection()
 
     try:
@@ -42,7 +37,6 @@ def create_table():
                 price FLOAT
             )
             """,
-
             """
             CREATE TABLE IF NOT EXISTS financial_news_articles (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,7 +47,6 @@ def create_table():
                 url TEXT UNIQUE
             )
             """,
-
             """
             CREATE TABLE IF NOT EXISTS news_classifications (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -64,7 +57,6 @@ def create_table():
                 REFERENCES financial_news_articles(id)
             )
             """,
-
             """
             CREATE TABLE IF NOT EXISTS article_sentiments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,8 +72,24 @@ def create_table():
         for query in queries:
             conn.execute(query)
 
-        conn.commit()
+        # Remove any existing duplicate gold records
+        conn.execute("""
+            DELETE FROM gold_prices
+            WHERE id NOT IN (
+                SELECT MIN(id)
+                FROM gold_prices
+                GROUP BY symbol, timestamp
+            )
+        """)
 
+        # Prevent duplicate symbol/date combinations
+        conn.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS
+            idx_gold_prices_symbol_timestamp
+            ON gold_prices(symbol, timestamp)
+        """)
+
+        conn.commit()
         print("Database tables created successfully.")
 
     finally:
@@ -93,20 +101,25 @@ def create_table():
 # --------------------------------------------------
 
 def insert_gold_prices(prices):
+    if not prices:
+        return 0
 
     conn = get_connection()
 
-    query = """
-        INSERT INTO gold_prices
-        (symbol, timestamp, price)
-        VALUES (?, ?, ?)
-    """
-
     try:
-        conn.executemany(query, prices)
+        before = conn.total_changes
+
+        conn.executemany("""
+            INSERT OR IGNORE INTO gold_prices
+            (symbol, timestamp, price)
+            VALUES (?, ?, ?)
+        """, prices)
+
+        inserted_count = conn.total_changes - before
         conn.commit()
 
-        print(f"Gold price records inserted: {len(prices)}")
+        print("New gold records inserted:", inserted_count)
+        return inserted_count
 
     finally:
         conn.close()
@@ -117,21 +130,16 @@ def insert_gold_prices(prices):
 # --------------------------------------------------
 
 def get_latest_gold_price():
-
     conn = get_connection()
 
     try:
-        cursor = conn.cursor()
-
-        cursor.execute("""
+        row = conn.execute("""
             SELECT symbol, timestamp, price
             FROM gold_prices
             WHERE symbol IN ('XAUUSD', 'GOLD')
             ORDER BY timestamp DESC, id DESC
             LIMIT 1
-        """)
-
-        row = cursor.fetchone()
+        """).fetchone()
 
         if row is None:
             return None
@@ -151,20 +159,18 @@ def get_latest_gold_price():
 # --------------------------------------------------
 
 def insert_financial_news_articles(financial_news_articles):
-
     conn = get_connection()
 
-    query = """
-        INSERT OR IGNORE INTO financial_news_articles
-        (title, published, summary, source, url)
-        VALUES (?, ?, ?, ?, ?)
-    """
-
-    inserted_count = 0
-
     try:
-        for article in financial_news_articles:
+        inserted_count = 0
 
+        query = """
+            INSERT OR IGNORE INTO financial_news_articles
+            (title, published, summary, source, url)
+            VALUES (?, ?, ?, ?, ?)
+        """
+
+        for article in financial_news_articles:
             article_data = (
                 article.get("title", "").strip(),
                 article.get("published", ""),
@@ -180,10 +186,11 @@ def insert_financial_news_articles(financial_news_articles):
 
         conn.commit()
 
-        ignored_count = len(financial_news_articles) - inserted_count
-
         print("New articles inserted:", inserted_count)
-        print("Existing URLs ignored:", ignored_count)
+        print(
+            "Existing articles ignored:",
+            len(financial_news_articles) - inserted_count
+        )
 
         return inserted_count
 
@@ -196,24 +203,15 @@ def insert_financial_news_articles(financial_news_articles):
 # --------------------------------------------------
 
 def fetch_financial_news_articles():
-
     conn = get_connection()
     conn.row_factory = sqlite3.Row
 
-    query = """
-        SELECT
-            id,
-            title,
-            published,
-            summary,
-            source,
-            url
-        FROM financial_news_articles
-        ORDER BY published DESC
-    """
-
     try:
-        articles = conn.execute(query).fetchall()
+        articles = conn.execute("""
+            SELECT id, title, published, summary, source, url
+            FROM financial_news_articles
+            ORDER BY published DESC
+        """).fetchall()
 
         return [dict(article) for article in articles]
 
@@ -226,20 +224,14 @@ def fetch_financial_news_articles():
 # --------------------------------------------------
 
 def insert_article_prediction(article_id, category, confidence):
-
     conn = get_connection()
 
-    query = """
-        INSERT OR REPLACE INTO news_classifications
-        (article_id, category, confidence)
-        VALUES (?, ?, ?)
-    """
-
     try:
-        conn.execute(
-            query,
+        conn.execute("""
+            INSERT OR REPLACE INTO news_classifications
             (article_id, category, confidence)
-        )
+            VALUES (?, ?, ?)
+        """, (article_id, category, confidence))
 
         conn.commit()
 
@@ -252,20 +244,14 @@ def insert_article_prediction(article_id, category, confidence):
 # --------------------------------------------------
 
 def insert_article_sentiment(article_id, sentiment, confidence):
-
     conn = get_connection()
 
-    query = """
-        INSERT OR REPLACE INTO article_sentiments
-        (article_id, sentiment, confidence)
-        VALUES (?, ?, ?)
-    """
-
     try:
-        conn.execute(
-            query,
+        conn.execute("""
+            INSERT OR REPLACE INTO article_sentiments
             (article_id, sentiment, confidence)
-        )
+            VALUES (?, ?, ?)
+        """, (article_id, sentiment, confidence))
 
         conn.commit()
 
@@ -278,21 +264,15 @@ def insert_article_sentiment(article_id, sentiment, confidence):
 # --------------------------------------------------
 
 def see():
-
     conn = get_connection()
     conn.row_factory = sqlite3.Row
 
-    query = """
-        SELECT
-            symbol,
-            timestamp,
-            price
-        FROM gold_prices
-        ORDER BY timestamp DESC
-    """
-
     try:
-        results = conn.execute(query).fetchall()
+        results = conn.execute("""
+            SELECT symbol, timestamp, price
+            FROM gold_prices
+            ORDER BY timestamp DESC
+        """).fetchall()
 
         return [dict(row) for row in results]
 
@@ -305,28 +285,50 @@ def see():
 # --------------------------------------------------
 
 def restore_gold_prices():
+    if not BACKUP_PATH.exists():
+        print("Gold price backup file not found:", BACKUP_PATH)
+        return 0
 
-    csv_path = PROJECT_ROOT / "data" / "gold_prices_backup.csv"
+    try:
+        df = pd.read_csv(BACKUP_PATH)
 
-    if not csv_path.exists():
-        print("Gold price backup file not found.")
-        return
+        # Accept either timestamp or date as the date column
+        if "timestamp" not in df.columns and "date" in df.columns:
+            df = df.rename(columns={"date": "timestamp"})
 
-    df = pd.read_csv(csv_path)
+        required_columns = {"timestamp", "price"}
 
-    df = df[["timestamp", "price"]].dropna()
+        if not required_columns.issubset(df.columns):
+            raise ValueError(
+                "Backup CSV must contain 'timestamp' and 'price' columns."
+            )
 
-    prices = [
-        ("XAUUSD", str(timestamp), float(price))
-        for timestamp, price in zip(
-            df["timestamp"],
-            df["price"]
-        )
-    ]
+        df = df[["timestamp", "price"]].copy()
 
-    insert_gold_prices(prices)
+        df["timestamp"] = df["timestamp"].astype(str).str.strip()
+        df["price"] = pd.to_numeric(df["price"], errors="coerce")
 
-    print(f"Restored {len(prices)} gold-price records.")
+        df = df.dropna(subset=["price"])
+        df = df[df["timestamp"].ne("") & df["timestamp"].ne("nan")]
+
+        # Remove duplicate dates inside the CSV itself
+        df = df.drop_duplicates(subset=["timestamp"])
+
+        prices = [
+            ("XAUUSD", timestamp, float(price))
+            for timestamp, price in zip(df["timestamp"], df["price"])
+        ]
+
+        inserted_count = insert_gold_prices(prices)
+
+        print("Backup records available:", len(prices))
+        print("New records restored:", inserted_count)
+
+        return inserted_count
+
+    except Exception as e:
+        print("Gold price restoration failed:", str(e))
+        raise
 
 
 # --------------------------------------------------
@@ -334,12 +336,9 @@ def restore_gold_prices():
 # --------------------------------------------------
 
 def get_database_stats():
-
     conn = get_connection()
 
     try:
-        stats = {}
-
         tables = {
             "news_articles": "financial_news_articles",
             "gold_prices": "gold_prices",
@@ -347,8 +346,9 @@ def get_database_stats():
             "sentiments": "article_sentiments"
         }
 
-        for name, table in tables.items():
+        stats = {}
 
+        for name, table in tables.items():
             count = conn.execute(
                 f"SELECT COUNT(*) FROM {table}"
             ).fetchone()[0]
@@ -366,8 +366,8 @@ def get_database_stats():
 # --------------------------------------------------
 
 if __name__ == "__main__":
-
     create_table()
+    restore_gold_prices()
 
     print("\nDatabase Statistics")
     print("-------------------")
@@ -377,9 +377,11 @@ if __name__ == "__main__":
     for name, count in stats.items():
         print(f"{name}: {count}")
 
-    print("\nLatest News Articles")
-    print("--------------------")
+    print("\nLatest Gold Price")
+    print("-----------------")
+    print(get_latest_gold_price())
 
+    print("\nTotal News Articles")
+    print("-------------------")
     articles = fetch_financial_news_articles()
-
-    print(f"Total articles fetched: {len(articles)}")
+    print(len(articles))
