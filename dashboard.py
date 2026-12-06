@@ -16,7 +16,7 @@ st.set_page_config(
 PROJECT_ROOT = Path(__file__).resolve().parent
 VOLATILITY_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 NEWS_PATH = PROJECT_ROOT / "data" / "news_risk_features.csv"
-API_URL = "http://127.0.0.1:8000"
+API_URL = "https://aurum-financial-intelligence-engine.onrender.com"
 
 # Palette: obsidian + molten gold + ember + deep teal
 GOLD = "#E6B84C"
