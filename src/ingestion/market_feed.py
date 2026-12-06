@@ -1,61 +1,104 @@
 
+import time
+import math
 import requests
-import os
-import sqlite3
-from dotenv import load_dotenv
-from src.database import insert_gold_prices
 
-load_dotenv()
+from src.database import get_connection
 
-API_KEY = os.getenv("ALPHA_VANTAGE_API_KEY")
+API_URL = "https://xaus.com/api/v1/spot"
 
-
-def get_gold_price():
-    url = "https://www.alphavantage.co/query"
-
-    params = {
-        "function": "GOLD_SILVER_HISTORY",
-        "symbol": "GOLD",
-        "interval": "daily",
-        "apikey": API_KEY
-    }
-
-    response = requests.get(url, params=params, timeout=30)
-    response.raise_for_status()
-    data = response.json()
-
-    if "data" not in data:
-        print("API error:", data)
-        return None
-
-    # Check existing timestamps to avoid inserting duplicates.
-    conn = sqlite3.connect("data/financial_data.db")
-    existing = {
-        row[0] for row in conn.execute(
-            "SELECT timestamp FROM gold_prices WHERE symbol = ?",
-            ("XAUUSD",)
-        ).fetchall()
-    }
-    conn.close()
-
-    prices = []
-    print("First API record:", data["data"][0])
-
-    for record in data["data"]:
-        timestamp = record["date"]
-        price = record["price"]
-
-        if price not in (None, "", ".") and timestamp not in existing:
-            prices.append(("XAUUSD", timestamp, float(price)))
-
-    if prices:
-        insert_gold_prices(prices)
-
-    print("Historical records fetched:", len(data["data"]))
-    print("New records inserted:", len(prices))
-
-    return data
+_last_fetch_time = 0
+_last_result = None
 
 
-if __name__ == "__main__":
-    get_gold_price()
+def update_gold_price(force=False):
+    global _last_fetch_time, _last_result
+
+    # Avoid unnecessary API calls within 60 seconds
+    if (
+        not force
+        and _last_result is not None
+        and time.monotonic() - _last_fetch_time < 60
+    ):
+        return _last_result
+
+    try:
+        response = requests.get(
+            API_URL,
+            params={"compact": "1"},
+            timeout=15
+        )
+        response.raise_for_status()
+
+        data = response.json()
+
+        price = float(data["spot_usd_oz"])
+
+        if not math.isfinite(price) or price <= 0:
+            raise ValueError("Invalid gold price received.")
+
+        data_state = data.get("data_state", {})
+        status = data_state.get("status", "unknown")
+
+        timestamp = (
+            data.get("price_as_of")
+            or data_state.get("as_of")
+            or data.get("updated_at")
+        )
+
+        if not timestamp:
+            raise ValueError("Gold price timestamp is missing.")
+
+        if status != "fresh":
+            result = {
+                "status": status,
+                "message": "Provider did not confirm a fresh market price.",
+                "price": price,
+                "date": timestamp
+            }
+
+            _last_fetch_time = time.monotonic()
+            _last_result = result
+
+            return result
+
+        conn = get_connection()
+
+        try:
+            cursor = conn.execute("""
+                INSERT OR IGNORE INTO gold_prices
+                (symbol, timestamp, price)
+                VALUES (?, ?, ?)
+            """, ("XAUUSD", timestamp, price))
+
+            conn.commit()
+
+            inserted = cursor.rowcount > 0
+
+        finally:
+            conn.close()
+
+        result = {
+            "status": "fresh",
+            "symbol": "XAUUSD",
+            "price": price,
+            "date": timestamp,
+            "source": "XAUS",
+            "inserted": inserted
+        }
+
+        _last_fetch_time = time.monotonic()
+        _last_result = result
+
+        return result
+
+    except Exception as e:
+        result = {
+            "status": "error",
+            "message": str(e)
+        }
+
+        _last_fetch_time = time.monotonic()
+        _last_result = result
+
+        return result
