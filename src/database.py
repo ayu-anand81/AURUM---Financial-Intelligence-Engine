@@ -5,7 +5,10 @@ import pandas as pd
 from pathlib import Path
 
 
-# Database path
+# --------------------------------------------------
+# DATABASE CONFIGURATION
+# --------------------------------------------------
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = PROJECT_ROOT / "data" / "financial_data.db"
 
@@ -30,16 +33,17 @@ def create_table():
     conn = get_connection()
 
     try:
-        news_query = """
+        queries = [
+            """
             CREATE TABLE IF NOT EXISTS gold_prices (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 symbol TEXT,
                 timestamp DATETIME,
                 price FLOAT
             )
-        """
+            """,
 
-        financial_news_articles_query = """
+            """
             CREATE TABLE IF NOT EXISTS financial_news_articles (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 title TEXT,
@@ -48,9 +52,9 @@ def create_table():
                 source TEXT,
                 url TEXT UNIQUE
             )
-        """
+            """,
 
-        prediction_query = """
+            """
             CREATE TABLE IF NOT EXISTS news_classifications (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 article_id INTEGER UNIQUE,
@@ -59,9 +63,9 @@ def create_table():
                 FOREIGN KEY (article_id)
                 REFERENCES financial_news_articles(id)
             )
-        """
+            """,
 
-        sentiment_query = """
+            """
             CREATE TABLE IF NOT EXISTS article_sentiments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 article_id INTEGER UNIQUE,
@@ -70,12 +74,11 @@ def create_table():
                 FOREIGN KEY (article_id)
                 REFERENCES financial_news_articles(id)
             )
-        """
+            """
+        ]
 
-        conn.execute(news_query)
-        conn.execute(financial_news_articles_query)
-        conn.execute(prediction_query)
-        conn.execute(sentiment_query)
+        for query in queries:
+            conn.execute(query)
 
         conn.commit()
 
@@ -89,6 +92,29 @@ def create_table():
 # 2. INSERT GOLD PRICE DATA
 # --------------------------------------------------
 
+def insert_gold_prices(prices):
+
+    conn = get_connection()
+
+    query = """
+        INSERT INTO gold_prices
+        (symbol, timestamp, price)
+        VALUES (?, ?, ?)
+    """
+
+    try:
+        conn.executemany(query, prices)
+        conn.commit()
+
+        print(f"Gold price records inserted: {len(prices)}")
+
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------
+# 3. FETCH LATEST GOLD PRICE
+# --------------------------------------------------
 
 def get_latest_gold_price():
 
@@ -100,8 +126,8 @@ def get_latest_gold_price():
         cursor.execute("""
             SELECT symbol, timestamp, price
             FROM gold_prices
-            WHERE symbol = 'XAUUSD'
-            ORDER BY timestamp DESC
+            WHERE symbol IN ('XAUUSD', 'GOLD')
+            ORDER BY timestamp DESC, id DESC
             LIMIT 1
         """)
 
@@ -113,7 +139,7 @@ def get_latest_gold_price():
         return {
             "symbol": row[0],
             "date": row[1],
-            "price": row[2]
+            "price": float(row[2])
         }
 
     finally:
@@ -121,7 +147,7 @@ def get_latest_gold_price():
 
 
 # --------------------------------------------------
-# 3. INSERT FINANCIAL NEWS ARTICLES
+# 4. INSERT FINANCIAL NEWS ARTICLES
 # --------------------------------------------------
 
 def insert_financial_news_articles(financial_news_articles):
@@ -166,7 +192,7 @@ def insert_financial_news_articles(financial_news_articles):
 
 
 # --------------------------------------------------
-# 4. FETCH FINANCIAL NEWS ARTICLES
+# 5. FETCH FINANCIAL NEWS ARTICLES
 # --------------------------------------------------
 
 def fetch_financial_news_articles():
@@ -187,9 +213,7 @@ def fetch_financial_news_articles():
     """
 
     try:
-        cursor = conn.execute(query)
-
-        articles = cursor.fetchall()
+        articles = conn.execute(query).fetchall()
 
         return [dict(article) for article in articles]
 
@@ -198,7 +222,7 @@ def fetch_financial_news_articles():
 
 
 # --------------------------------------------------
-# 5. INSERT NEWS TOPIC CLASSIFICATION
+# 6. INSERT NEWS TOPIC CLASSIFICATION
 # --------------------------------------------------
 
 def insert_article_prediction(article_id, category, confidence):
@@ -224,7 +248,7 @@ def insert_article_prediction(article_id, category, confidence):
 
 
 # --------------------------------------------------
-# 6. INSERT NEWS SENTIMENT
+# 7. INSERT NEWS SENTIMENT
 # --------------------------------------------------
 
 def insert_article_sentiment(article_id, sentiment, confidence):
@@ -250,7 +274,7 @@ def insert_article_sentiment(article_id, sentiment, confidence):
 
 
 # --------------------------------------------------
-# 7. FETCH GOLD PRICE RECORDS
+# 8. FETCH GOLD PRICE RECORDS
 # --------------------------------------------------
 
 def see():
@@ -260,6 +284,7 @@ def see():
 
     query = """
         SELECT
+            symbol,
             timestamp,
             price
         FROM gold_prices
@@ -276,7 +301,7 @@ def see():
 
 
 # --------------------------------------------------
-# 8. RESTORE GOLD PRICE DATA FROM CSV BACKUP
+# 9. RESTORE GOLD PRICE DATA FROM CSV BACKUP
 # --------------------------------------------------
 
 def restore_gold_prices():
@@ -292,7 +317,7 @@ def restore_gold_prices():
     df = df[["timestamp", "price"]].dropna()
 
     prices = [
-        ("GOLD", str(timestamp), float(price))
+        ("XAUUSD", str(timestamp), float(price))
         for timestamp, price in zip(
             df["timestamp"],
             df["price"]
@@ -305,7 +330,7 @@ def restore_gold_prices():
 
 
 # --------------------------------------------------
-# 9. DATABASE STATISTICS
+# 10. DATABASE STATISTICS
 # --------------------------------------------------
 
 def get_database_stats():
@@ -313,35 +338,31 @@ def get_database_stats():
     conn = get_connection()
 
     try:
-        news_count = conn.execute(
-            "SELECT COUNT(*) FROM financial_news_articles"
-        ).fetchone()[0]
+        stats = {}
 
-        gold_count = conn.execute(
-            "SELECT COUNT(*) FROM gold_prices"
-        ).fetchone()[0]
-
-        classification_count = conn.execute(
-            "SELECT COUNT(*) FROM news_classifications"
-        ).fetchone()[0]
-
-        sentiment_count = conn.execute(
-            "SELECT COUNT(*) FROM article_sentiments"
-        ).fetchone()[0]
-
-        return {
-            "news_articles": news_count,
-            "gold_prices": gold_count,
-            "classifications": classification_count,
-            "sentiments": sentiment_count
+        tables = {
+            "news_articles": "financial_news_articles",
+            "gold_prices": "gold_prices",
+            "classifications": "news_classifications",
+            "sentiments": "article_sentiments"
         }
+
+        for name, table in tables.items():
+
+            count = conn.execute(
+                f"SELECT COUNT(*) FROM {table}"
+            ).fetchone()[0]
+
+            stats[name] = count
+
+        return stats
 
     finally:
         conn.close()
 
 
 # --------------------------------------------------
-# 10. MAIN
+# 11. MAIN
 # --------------------------------------------------
 
 if __name__ == "__main__":
