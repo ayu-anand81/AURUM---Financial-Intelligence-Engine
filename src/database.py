@@ -89,21 +89,32 @@ def create_table():
 # 2. INSERT GOLD PRICE DATA
 # --------------------------------------------------
 
-def insert_gold_prices(prices):
+
+def get_latest_gold_price():
 
     conn = get_connection()
 
-    query = """
-        INSERT INTO gold_prices
-        (symbol, timestamp, price)
-        VALUES (?, ?, ?)
-    """
-
     try:
-        conn.executemany(query, prices)
-        conn.commit()
+        cursor = conn.cursor()
 
-        print(f"Gold price records inserted: {len(prices)}")
+        cursor.execute("""
+            SELECT symbol, timestamp, price
+            FROM gold_prices
+            WHERE symbol = 'XAUUSD'
+            ORDER BY timestamp DESC
+            LIMIT 1
+        """)
+
+        row = cursor.fetchone()
+
+        if row is None:
+            return None
+
+        return {
+            "symbol": row[0],
+            "date": row[1],
+            "price": row[2]
+        }
 
     finally:
         conn.close()
