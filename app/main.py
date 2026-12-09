@@ -25,9 +25,6 @@ MODEL_PATH = PROJECT_ROOT / "models" / "risk_model.pkl"
 VOLATILITY_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 
 
-# --------------------------------------------------
-# DATABASE INITIALIZATION
-# --------------------------------------------------
 
 @app.on_event("startup")
 def initialize_database():
@@ -35,20 +32,11 @@ def initialize_database():
     restore_gold_prices()
 
 
-# --------------------------------------------------
-# HOME
-# --------------------------------------------------
-
 @app.get("/")
 def home():
     return {
         "message": "Welcome to the Financial Intelligence Engine API!"
     }
-
-
-# --------------------------------------------------
-# LATEST GOLD PRICE
-# --------------------------------------------------
 
 @app.get("/gold/latest")
 def latest_gold_price():
@@ -78,10 +66,6 @@ def latest_gold_price():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# --------------------------------------------------
-# GOLD RISK PREDICTION
-# --------------------------------------------------
-
 @app.get("/risk/predict")
 def predict_gold_risk():
 
@@ -94,7 +78,6 @@ def predict_gold_risk():
                 "Gold volatility dataset not found."
             )
 
-        # Refresh the latest market price
         refresh = update_gold_price()
 
         latest_gold = get_latest_gold_price()
