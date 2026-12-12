@@ -3,7 +3,7 @@ import torch
 
 model_path = "models/financial_event_model"
 
-tokenizer = AutoTokenizer.from_pretrained(model_path)
+tokenizer = AutoTokenizer. from_pretrained(model_path)
 model = AutoModelForSequenceClassification.from_pretrained(model_path, num_labels=20)
 
 model.eval()
