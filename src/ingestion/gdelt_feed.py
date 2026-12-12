@@ -9,7 +9,6 @@ from src.database import insert_financial_news_articles
 
 URL = "https://api.gdeltproject.org/api/v2/doc/doc"
 
-# Search different gold-market topics
 SEARCH_QUERIES = [
     "XAUUSD",
     '"gold price"',
