@@ -1,14 +1,20 @@
-from src.database import(
-    insert_article_prediction, insert_financial_news_articles, fetch_financial_news_articles
+
+from src.database import (
+    insert_article_prediction,
+    insert_financial_news_articles,
+    fetch_financial_news_articles
 )
-from src.intelligence.predict import predict_event
 import sqlite3
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]  
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = PROJECT_ROOT / "data" / "financial_data.db"
 
+
 def classify_articles():
+    # Load the NLP model only when classification is requested
+    from src.intelligence.predict import predict_event
+
     articles = fetch_financial_news_articles()
     print("Articles fetched:", len(articles))
 
@@ -19,13 +25,13 @@ def classify_articles():
         SELECT article_id
         FROM news_classifications
     """)
+
     classified_ids = {
         row[0] for row in cursor.fetchall()
     }
 
     conn.close()
 
-    # Process only unclassified articles
     unclassified_articles = [
         article for article in articles
         if article["id"] not in classified_ids
@@ -37,7 +43,6 @@ def classify_articles():
     predictions = []
 
     for article in unclassified_articles:
-
         article_id = article["id"]
 
         text = (
@@ -49,7 +54,6 @@ def classify_articles():
             continue
 
         try:
-
             prediction = predict_event(text)
 
             category = prediction["Category"]
@@ -80,11 +84,9 @@ def classify_articles():
 
 
 if __name__ == "__main__":
-
     results = classify_articles()
 
     print("\nFirst 5 new predictions:")
 
     for result in results[:5]:
         print(result)
-
