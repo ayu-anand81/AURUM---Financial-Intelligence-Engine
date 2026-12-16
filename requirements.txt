@@ -22,3 +22,4 @@ accelerate==1.15.0
 
 # Market data
 yfinance==1.7.0
+plotly
