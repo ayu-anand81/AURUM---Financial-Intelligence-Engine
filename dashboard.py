@@ -19,6 +19,18 @@ VOLATILITY_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 NEWS_PATH = PROJECT_ROOT / "data" / "news_risk_features.csv"
 API_URL = "https://aurum-financial-intelligence-engine.onrender.com"
 
+def trigger_news_refresh():
+    try:
+        response = requests.post(
+            f"{API_URL}/news/refresh",
+            timeout=10
+        )
+        response.raise_for_status()
+        return response.json()
+
+    except requests.RequestException as error:
+        return {"status": "Failed", "message": str(error)}
+
 # Palette
 GOLD = "#E6B84C"
 EMBER = "#FF6B4A"
