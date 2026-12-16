@@ -1,20 +1,104 @@
 
+import os
 import time
 import math
+import sqlite3
 import requests
+import pandas as pd
+import numpy as np
 
-from src.database import get_connection
+from pathlib import Path
+from dotenv import load_dotenv
+from src.database import get_connection, insert_gold_prices
+
+load_dotenv()
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DB_PATH = PROJECT_ROOT / "data" / "financial_data.db"
+OUTPUT_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 
 API_URL = "https://xaus.com/api/v1/spot"
+API_KEY = os.getenv("ALPHA_VANTAGE_API_KEY")
+
+WINDOW = 20
+TRADING_DAYS = 252
 
 _last_fetch_time = 0
 _last_result = None
 
 
+def rebuild_gold_volatility():
+    """Rebuild the volatility CSV using the original methodology."""
+
+    conn = sqlite3.connect(DB_PATH)
+
+    try:
+        query = """
+        SELECT timestamp, price
+        FROM gold_prices
+        WHERE symbol = 'XAUUSD'
+        ORDER BY timestamp
+        """
+
+        df = pd.read_sql_query(query, conn)
+
+    finally:
+        conn.close()
+
+    if df.empty:
+        print("No XAUUSD records available.")
+        return False
+
+    df["timestamp"] = pd.to_datetime(
+        df["timestamp"], errors="coerce", utc=True
+    )
+
+    df["price"] = pd.to_numeric(
+        df["price"], errors="coerce"
+    )
+
+    df = df.dropna(subset=["timestamp", "price"])
+
+    # Keep the latest available price for each UTC calendar date
+    df["date"] = df["timestamp"].dt.normalize()
+
+    daily = (
+        df.sort_values("timestamp")
+        .drop_duplicates("date", keep="last")
+        .set_index("date")[["price"]]
+        .sort_index()
+    )
+
+    # Preserve the original calculations
+    daily["daily_return"] = daily["price"].pct_change()
+
+    daily["rolling_volatility"] = (
+        daily["daily_return"]
+        .rolling(WINDOW)
+        .std()
+        * np.sqrt(TRADING_DAYS)
+        * 100
+    )
+
+    daily = daily.reset_index()
+    daily["date"] = daily["date"].dt.strftime("%Y-%m-%d")
+
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    daily.to_csv(OUTPUT_PATH, index=False)
+
+    print("Gold volatility CSV refreshed.")
+    print("Daily records:", len(daily))
+    print("Latest records:")
+    print(daily.tail(3))
+
+    return True
+
+
 def update_gold_price(force=False):
+    """Fetch the latest spot price, save it, and refresh volatility data."""
+
     global _last_fetch_time, _last_result
 
-    # Avoid unnecessary API calls within 60 seconds
     if (
         not force
         and _last_result is not None
@@ -59,24 +143,27 @@ def update_gold_price(force=False):
 
             _last_fetch_time = time.monotonic()
             _last_result = result
-
             return result
 
         conn = get_connection()
 
         try:
-            cursor = conn.execute("""
+            cursor = conn.execute(
+                """
                 INSERT OR IGNORE INTO gold_prices
                 (symbol, timestamp, price)
                 VALUES (?, ?, ?)
-            """, ("XAUUSD", timestamp, price))
+                """,
+                ("XAUUSD", timestamp, price)
+            )
 
             conn.commit()
-
             inserted = cursor.rowcount > 0
 
         finally:
             conn.close()
+
+        csv_refreshed = rebuild_gold_volatility()
 
         result = {
             "status": "fresh",
@@ -84,7 +171,8 @@ def update_gold_price(force=False):
             "price": price,
             "date": timestamp,
             "source": "XAUS",
-            "inserted": inserted
+            "inserted": inserted,
+            "volatility_csv_refreshed": csv_refreshed
         }
 
         _last_fetch_time = time.monotonic()
@@ -92,13 +180,75 @@ def update_gold_price(force=False):
 
         return result
 
-    except Exception as e:
+    except Exception as error:
         result = {
             "status": "error",
-            "message": str(e)
+            "message": str(error)
         }
 
         _last_fetch_time = time.monotonic()
         _last_result = result
 
         return result
+
+
+def get_historical_gold():
+    """Fetch historical daily gold prices from Alpha Vantage."""
+
+    if not API_KEY:
+        print("ALPHA_VANTAGE_API_KEY is missing.")
+        return
+
+    url = "https://www.alphavantage.co/query"
+
+    params = {
+        "function": "GOLD_SILVER_HISTORY",
+        "symbol": "GOLD",
+        "interval": "daily",
+        "apikey": API_KEY
+    }
+
+    try:
+        response = requests.get(
+            url,
+            params=params,
+            timeout=30
+        )
+
+        response.raise_for_status()
+        data = response.json()
+
+        if "data" not in data:
+            print("Alpha Vantage API error:", data)
+            return
+
+        rows = []
+
+        for row in data["data"]:
+            price = row.get("price")
+
+            if price not in (None, "", "."):
+                rows.append((
+                    "XAUUSD",
+                    row["date"],
+                    float(price)
+                ))
+
+        if not rows:
+            print("No historical records found.")
+            return
+
+        insert_gold_prices(rows)
+
+        rebuild_gold_volatility()
+
+        print("Historical records received:", len(rows))
+        print("Historical data and volatility CSV refreshed.")
+
+    except Exception as error:
+        print("Historical gold ingestion failed:", error)
+
+
+if __name__ == "__main__":
+    get_historical_gold()
+    update_gold_price(force=True)
