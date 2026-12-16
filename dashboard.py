@@ -35,10 +35,9 @@ def trigger_news_refresh():
             "message": str(error)
         }
 
-
-# Trigger backend news refresh when dashboard opens
-news_refresh_result = trigger_news_refresh()
-
+if "news_refresh_triggered" not in st.session_state:
+    st.session_state.news_refresh_triggered = True
+    st.session_state.news_refresh_result = trigger_news_refresh()
 
 # Palette
 GOLD = "#E6B84C"
@@ -496,6 +495,8 @@ st.markdown(
 
 gold_data = get_api_data("gold/latest")
 risk_data = get_api_data("risk/predict")
+volatility_api_data = get_api_data("gold/volatility")
+news_api_data = get_api_data("news/latest")
 
 section("01", "Market Pulse")
 col1, col2, col3 = st.columns(3, gap="large")
@@ -661,135 +662,187 @@ if cur_vol is not None and pred_vol is not None:
 
 section("02", "Volatility Landscape")
 
-if VOLATILITY_PATH.exists():
-    gold_df = pd.read_csv(VOLATILITY_PATH)
 
-    gold_df["date"] = pd.to_datetime(gold_df["date"])
+section("02", "Volatility Landscape")
+
+# Load volatility data from API first, then use local CSV as fallback
+if volatility_api_data and volatility_api_data.get("records"):
+    gold_df = pd.DataFrame(volatility_api_data["records"])
+elif VOLATILITY_PATH.exists():
+    gold_df = pd.read_csv(VOLATILITY_PATH)
+else:
+    gold_df = pd.DataFrame()
+
+if not gold_df.empty:
+
+    gold_df["date"] = pd.to_datetime(
+        gold_df["date"], errors="coerce"
+    )
+    gold_df["rolling_volatility"] = pd.to_numeric(
+        gold_df["rolling_volatility"], errors="coerce"
+    )
+
+    gold_df = (
+        gold_df.dropna(subset=["date", "rolling_volatility"])
+        .sort_values("date")
+    )
+
     recent = gold_df.tail(180)
 
-    fig = go.Figure()
+    if not recent.empty:
 
-    fig.add_trace(
-        go.Scatter(
-            x=recent["date"],
-            y=recent["rolling_volatility"],
-            mode="lines",
-            line=dict(
-                color=GOLD,
-                width=2.6,
-                shape="spline",
-                smoothing=0.6,
-            ),
-            fill="tozeroy",
-            fillgradient=dict(
-                type="vertical",
-                colorscale=[
-                    [0, "rgba(230,184,76,0)"],
-                    [1, "rgba(230,184,76,0.38)"],
-                ],
-            ),
-            name="Rolling volatility",
-            hovertemplate="%{x|%d %b %Y}<br><b>%{y:.2f}%</b><extra></extra>",
-        )
-    )
+        # 1. Main rolling volatility chart
+        fig = go.Figure()
 
-    peak = recent.loc[recent["rolling_volatility"].idxmax()]
-
-    fig.add_trace(
-        go.Scatter(
-            x=[peak["date"]],
-            y=[peak["rolling_volatility"]],
-            mode="markers+text",
-            marker=dict(
-                color=EMBER,
-                size=11,
-                line=dict(color=INK, width=3),
-            ),
-            text=["peak"],
-            textposition="top center",
-            textfont=dict(
-                color=EMBER,
-                family="JetBrains Mono",
-                size=11,
-            ),
-            showlegend=False,
-            hoverinfo="skip",
-        )
-    )
-
-    fig.update_layout(showlegend=False)
-    fig.update_yaxes(title="Annualized volatility (%)")
-
-    show(
-        style_fig(
-            fig,
-            height=420,
-            title="Gold Rolling Volatility · last 180 observations",
-        )
-    )
-
-    # 3D volatility terrain
-    vals = gold_df["rolling_volatility"].dropna().tail(180).to_numpy()
-    cols = 20
-    n = len(vals) // cols
-
-    if n >= 2:
-        section("3D", "Volatility Terrain")
-
-        z = vals[-n * cols:].reshape(n, cols)
-
-        axis = dict(
-            backgroundcolor="rgba(0,0,0,0)",
-            gridcolor="rgba(255,255,255,.08)",
-            color=MUTED,
-            showspikes=False,
-        )
-
-        terrain = go.Figure(
-            go.Surface(
-                z=z,
-                colorscale=[
-                    [0, "#0B0B14"],
-                    [0.3, "#4A3A14"],
-                    [0.65, GOLD],
-                    [1, EMBER],
-                ],
-                showscale=False,
-                lighting=dict(
-                    ambient=0.5,
-                    diffuse=0.8,
-                    specular=0.6,
-                    roughness=0.4,
+        fig.add_trace(
+            go.Scatter(
+                x=recent["date"],
+                y=recent["rolling_volatility"],
+                mode="lines",
+                line=dict(
+                    color=GOLD,
+                    width=2.6,
+                    shape="spline",
+                    smoothing=0.6
                 ),
-                contours=dict(
-                    z=dict(
-                        show=True,
-                        usecolormap=True,
-                        project_z=True,
-                        width=1,
-                    )
+                fill="tozeroy",
+                fillgradient=dict(
+                    type="vertical",
+                    colorscale=[
+                        [0, "rgba(230,184,76,0)"],
+                        [1, "rgba(230,184,76,0.38)"],
+                    ],
                 ),
-                hovertemplate="Block %{y} · Day %{x}<br><b>%{z:.2f}%</b><extra></extra>",
+                name="Rolling volatility",
+                hovertemplate=(
+                    "%{x|%d %b %Y}"
+                    "<br><b>%{y:.2f}%</b><extra></extra>"
+                ),
             )
         )
 
-        terrain.update_layout(
-            scene=dict(
-                xaxis=dict(title="Day in block", **axis),
-                yaxis=dict(title="Time block (old → new)", **axis),
-                zaxis=dict(title="Volatility %", **axis),
-                bgcolor="rgba(0,0,0,0)",
-                camera=dict(eye=dict(x=1.6, y=-1.6, z=0.9)),
+        # 2. Identify and mark peak volatility
+        peak = recent.loc[
+            recent["rolling_volatility"].idxmax()
+        ]
+
+        fig.add_trace(
+            go.Scatter(
+                x=[peak["date"]],
+                y=[peak["rolling_volatility"]],
+                mode="markers+text",
+                marker=dict(
+                    color=EMBER,
+                    size=11,
+                    line=dict(color=INK, width=3)
+                ),
+                text=["peak"],
+                textposition="top center",
+                textfont=dict(
+                    color=EMBER,
+                    family="JetBrains Mono",
+                    size=11
+                ),
+                showlegend=False,
+                hoverinfo="skip",
             )
         )
+
+        # 3. Chart layout and styling
+        fig.update_layout(showlegend=False)
+        fig.update_yaxes(title="Annualized volatility (%)")
 
         show(
             style_fig(
-                terrain,
-                height=520,
-                title="Drag to rotate · each ridge is a 20-day block",
+                fig,
+                height=420,
+                title="Gold Rolling Volatility · last 180 observations"
             )
         )
+
+        # 4. Prepare data for 3D volatility terrain
+        vals = recent["rolling_volatility"].to_numpy()
+
+        cols = 20
+        n = len(vals) // cols
+
+        if n >= 2:
+
+            section("3D", "Volatility Terrain")
+
+            z = vals[-n * cols:].reshape(n, cols)
+
+            axis = dict(
+                backgroundcolor="rgba(0,0,0,0)",
+                gridcolor="rgba(255,255,255,.08)",
+                color=MUTED,
+                showspikes=False
+            )
+
+            # 5. Build 3D surface
+            terrain = go.Figure(
+                go.Surface(
+                    z=z,
+                    colorscale=[
+                        [0, "#0B0B14"],
+                        [0.3, "#4A3A14"],
+                        [0.65, GOLD],
+                        [1, EMBER],
+                    ],
+                    showscale=False,
+                    lighting=dict(
+                        ambient=0.5,
+                        diffuse=0.8,
+                        specular=0.6,
+                        roughness=0.4
+                    ),
+                    contours=dict(
+                        z=dict(
+                            show=True,
+                            usecolormap=True,
+                            project_z=True,
+                            width=1
+                        )
+                    ),
+                    hovertemplate=(
+                        "Block %{y} · Day %{x}"
+                        "<br><b>%{z:.2f}%</b><extra></extra>"
+                    ),
+                )
+            )
+
+            # 6. 3D terrain layout
+            terrain.update_layout(
+                scene=dict(
+                    xaxis=dict(
+                        title="Day in block",
+                        **axis
+                    ),
+                    yaxis=dict(
+                        title="Time block (old → new)",
+                        **axis
+                    ),
+                    zaxis=dict(
+                        title="Volatility %",
+                        **axis
+                    ),
+                    bgcolor="rgba(0,0,0,0)",
+                    camera=dict(
+                        eye=dict(x=1.6, y=-1.6, z=0.9)
+                    ),
+                )
+            )
+
+            show(
+                style_fig(
+                    terrain,
+                    height=520,
+                    title="Drag to rotate · each ridge is a 20-day block"
+                )
+            )
+
+    else:
+        st.info("No valid volatility observations are available.")
 
 else:
     st.markdown(
@@ -808,8 +861,22 @@ SENT_COLORS = {
     "neutral": GOLD,
 }
 
-if NEWS_PATH.exists():
+left, right = st.columns(2, gap="large")
+
+
+# NEWS SENTIMENT
+
+if news_api_data and news_api_data.get("articles"):
+    news_df = pd.DataFrame(news_api_data["articles"])
+
+elif NEWS_PATH.exists():
     news_df = pd.read_csv(NEWS_PATH)
+
+else:
+    news_df = pd.DataFrame()
+
+
+if not news_df.empty:
 
     left, right = st.columns(2, gap="large")
 
@@ -1053,7 +1120,6 @@ else:
         '<div class="warn">News dataset not found.</div>',
         unsafe_allow_html=True,
     )
-
 
 # ─────────────────────────── FOOTER ───────────────────────────
 
