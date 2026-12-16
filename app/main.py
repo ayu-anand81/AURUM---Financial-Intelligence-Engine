@@ -1,20 +1,21 @@
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, BackgroundTasks
 from pathlib import Path
 import pandas as pd
 import joblib
+import time
+
 from src.database import (
     create_table,
     get_latest_gold_price,
     restore_gold_prices,
-    get_connection
+    get_connection,
 )
-from fastapi import BackgroundTasks
-import time
-from src.ingestion.news_pipeline import collect_news
-from src.intelligence.classify_articles import classify_articles
+
 from src.ingestion.market_feed import update_gold_price
 
+
+# ─────────────────────────── APP CONFIG ──────────────────────
 
 app = FastAPI(
     title="Financial Intelligence Engine API",
@@ -27,6 +28,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH = PROJECT_ROOT / "models" / "risk_model.pkl"
 VOLATILITY_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 
+
+# ─────────────────────────── NEWS CONFIG ──────────────────────
+
 NEWS_REFRESH_INTERVAL = 1800  # 30 minutes
 
 last_news_refresh = 0
@@ -34,8 +38,12 @@ news_refresh_running = False
 news_refresh_status = "Not started"
 
 
+# ─────────────────────────── NEWS PIPELINE ────────────────────
+
 def refresh_news_pipeline():
-    global last_news_refresh, news_refresh_running, news_refresh_status
+    global last_news_refresh
+    global news_refresh_running
+    global news_refresh_status
 
     if news_refresh_running:
         return
@@ -43,6 +51,10 @@ def refresh_news_pipeline():
     news_refresh_running = True
 
     try:
+        # Import only when news refresh is requested
+        from src.ingestion.news_pipeline import collect_news
+        from src.intelligence.classify_articles import classify_articles
+
         articles = collect_news()
         predictions = classify_articles()
 
@@ -60,17 +72,27 @@ def refresh_news_pipeline():
     finally:
         news_refresh_running = False
 
+
+# ─────────────────────────── STARTUP ──────────────────────────
+
 @app.on_event("startup")
 def initialize_database():
     create_table()
     restore_gold_prices()
 
+    print("AURUM database initialized successfully.")
+
+
+# ─────────────────────────── HOME ─────────────────────────────
 
 @app.get("/")
 def home():
     return {
         "message": "Welcome to the Financial Intelligence Engine API!"
     }
+
+
+# ─────────────────────────── GOLD PRICE ───────────────────────
 
 @app.get("/gold/latest")
 def latest_gold_price():
@@ -96,9 +118,14 @@ def latest_gold_price():
     except HTTPException:
         raise
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
 
+
+# ─────────────────────────── RISK PREDICTION ──────────────────
 
 @app.get("/risk/predict")
 def predict_gold_risk():
@@ -123,7 +150,7 @@ def predict_gold_risk():
         saved_model = joblib.load(MODEL_PATH)
         model = saved_model["model"]
 
-        # Load existing volatility dataset
+        # Load volatility dataset
         gold_df = pd.read_csv(VOLATILITY_PATH)
 
         gold_df["rolling_volatility"] = pd.to_numeric(
@@ -179,12 +206,21 @@ def predict_gold_risk():
             )
         }
 
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    except FileNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error)
+        )
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-        
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
+# ─────────────────────────── NEWS REFRESH ─────────────────────
+
 @app.post("/news/refresh")
 def trigger_news_refresh(background_tasks: BackgroundTasks):
 
@@ -206,8 +242,12 @@ def trigger_news_refresh(background_tasks: BackgroundTasks):
         "message": "News collection and classification started."
     }
 
+
+# ─────────────────────────── VOLATILITY DATA ──────────────────
+
 @app.get("/gold/volatility")
 def get_gold_volatility():
+
     if not VOLATILITY_PATH.exists():
         raise HTTPException(
             status_code=404,
@@ -224,8 +264,11 @@ def get_gold_volatility():
     }
 
 
+# ─────────────────────────── LATEST NEWS ──────────────────────
+
 @app.get("/news/latest")
 def get_latest_news(limit: int = 100):
+
     limit = max(1, min(limit, 500))
 
     conn = get_connection()
@@ -251,7 +294,12 @@ def get_latest_news(limit: int = 100):
             LIMIT ?
         """
 
-        df = pd.read_sql_query(query, conn, params=(limit,))
+        df = pd.read_sql_query(
+            query,
+            conn,
+            params=(limit,)
+        )
+
         df = df.astype(object).where(pd.notna(df), None)
 
         return {
