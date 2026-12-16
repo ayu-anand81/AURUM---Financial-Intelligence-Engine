@@ -6,7 +6,8 @@ import joblib
 from src.database import (
     create_table,
     get_latest_gold_price,
-    restore_gold_prices
+    restore_gold_prices,
+    get_connection
 )
 from fastapi import BackgroundTasks
 import time
@@ -204,3 +205,59 @@ def trigger_news_refresh(background_tasks: BackgroundTasks):
         "status": "Started",
         "message": "News collection and classification started."
     }
+
+@app.get("/gold/volatility")
+def get_gold_volatility():
+    if not VOLATILITY_PATH.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Gold volatility dataset not found."
+        )
+
+    df = pd.read_csv(VOLATILITY_PATH)
+
+    df = df.tail(365).copy()
+    df = df.astype(object).where(pd.notna(df), None)
+
+    return {
+        "records": df.to_dict(orient="records")
+    }
+
+
+@app.get("/news/latest")
+def get_latest_news(limit: int = 100):
+    limit = max(1, min(limit, 500))
+
+    conn = get_connection()
+
+    try:
+        query = """
+            SELECT
+                a.title,
+                a.published,
+                a.summary,
+                a.source,
+                a.url,
+                c.category,
+                c.confidence AS category_confidence,
+                s.sentiment,
+                s.confidence AS sentiment_confidence
+            FROM financial_news_articles a
+            LEFT JOIN news_classifications c
+                ON a.id = c.article_id
+            LEFT JOIN article_sentiments s
+                ON a.id = s.article_id
+            ORDER BY a.published DESC
+            LIMIT ?
+        """
+
+        df = pd.read_sql_query(query, conn, params=(limit,))
+        df = df.astype(object).where(pd.notna(df), None)
+
+        return {
+            "total": len(df),
+            "articles": df.to_dict(orient="records")
+        }
+
+    finally:
+        conn.close()
