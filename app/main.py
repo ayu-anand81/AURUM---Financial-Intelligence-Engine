@@ -3,13 +3,15 @@ from fastapi import FastAPI, HTTPException
 from pathlib import Path
 import pandas as pd
 import joblib
-
 from src.database import (
     create_table,
     get_latest_gold_price,
     restore_gold_prices
 )
-
+from fastapi import BackgroundTasks
+import time
+from src.ingestion.news_pipeline import collect_news
+from src.intelligence.classify_articles import classify_articles
 from src.ingestion.market_feed import update_gold_price
 
 
@@ -24,7 +26,38 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH = PROJECT_ROOT / "models" / "risk_model.pkl"
 VOLATILITY_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 
+NEWS_REFRESH_INTERVAL = 1800  # 30 minutes
 
+last_news_refresh = 0
+news_refresh_running = False
+news_refresh_status = "Not started"
+
+
+def refresh_news_pipeline():
+    global last_news_refresh, news_refresh_running, news_refresh_status
+
+    if news_refresh_running:
+        return
+
+    news_refresh_running = True
+
+    try:
+        articles = collect_news()
+        predictions = classify_articles()
+
+        news_refresh_status = "Completed"
+        last_news_refresh = time.time()
+
+        print("News refresh completed.")
+        print("Articles collected:", len(articles))
+        print("Articles classified:", len(predictions))
+
+    except Exception as error:
+        news_refresh_status = f"Failed: {error}"
+        print("News refresh failed:", error)
+
+    finally:
+        news_refresh_running = False
 
 @app.on_event("startup")
 def initialize_database():
@@ -150,3 +183,24 @@ def predict_gold_risk():
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+        
+@app.post("/news/refresh")
+def trigger_news_refresh(background_tasks: BackgroundTasks):
+
+    global last_news_refresh
+
+    if news_refresh_running:
+        return {"status": "Already running"}
+
+    if time.time() - last_news_refresh < NEWS_REFRESH_INTERVAL:
+        return {
+            "status": "Cooldown",
+            "message": "News was recently refreshed."
+        }
+
+    background_tasks.add_task(refresh_news_pipeline)
+
+    return {
+        "status": "Started",
+        "message": "News collection and classification started."
+    }
