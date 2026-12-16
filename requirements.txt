@@ -1,5 +1,5 @@
 
-# FastAPI
+# API
 fastapi==0.142.2
 uvicorn==0.54.0
 
@@ -10,10 +10,15 @@ requests==2.34.2
 python-dotenv==1.2.4
 feedparser==6.0.14
 
-# Machine learning
+# Machine Learning
 scikit-learn==1.9.1
 joblib==1.6.0
 scipy==1.18.1
+
+# NLP - required for AURUM news classification
+torch==2.14.1
+transformers==5.19.0
+accelerate==1.15.0
 
 # Market data
 yfinance==1.7.0
