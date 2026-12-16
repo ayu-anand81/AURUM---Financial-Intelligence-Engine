@@ -15,8 +15,8 @@ scikit-learn==1.9.1
 joblib==1.6.0
 scipy==1.18.1
 
-# NLP - required for AURUM news classification
-torch==2.14.1
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.13.0+cpu
 transformers==5.19.0
 accelerate==1.15.0
 
