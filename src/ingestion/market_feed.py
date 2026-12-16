@@ -41,6 +41,9 @@ def rebuild_gold_volatility():
         """
 
         df = pd.read_sql_query(query, conn)
+        print("DEBUG - DB records:", len(df))
+        print("DEBUG - Latest DB timestamp:", df["timestamp"].max())
+        print("DEBUG - Database path:", DB_PATH)
 
     finally:
         conn.close()
