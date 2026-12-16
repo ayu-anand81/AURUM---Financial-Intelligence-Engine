@@ -662,9 +662,6 @@ if cur_vol is not None and pred_vol is not None:
 
 section("02", "Volatility Landscape")
 
-
-section("02", "Volatility Landscape")
-
 # Load volatility data from API first, then use local CSV as fallback
 if volatility_api_data and volatility_api_data.get("records"):
     gold_df = pd.DataFrame(volatility_api_data["records"])
@@ -860,8 +857,6 @@ SENT_COLORS = {
     "negative": EMBER,
     "neutral": GOLD,
 }
-
-left, right = st.columns(2, gap="large")
 
 
 # NEWS SENTIMENT
