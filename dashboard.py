@@ -1,4 +1,3 @@
-
 import html
 from pathlib import Path
 
@@ -6,6 +5,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import requests
 import streamlit as st
+
 
 # ─────────────────────────── CONFIG ───────────────────────────
 st.set_page_config(
@@ -19,6 +19,7 @@ VOLATILITY_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 NEWS_PATH = PROJECT_ROOT / "data" / "news_risk_features.csv"
 API_URL = "https://aurum-financial-intelligence-engine.onrender.com"
 
+
 def trigger_news_refresh():
     try:
         response = requests.post(
@@ -29,7 +30,15 @@ def trigger_news_refresh():
         return response.json()
 
     except requests.RequestException as error:
-        return {"status": "Failed", "message": str(error)}
+        return {
+            "status": "Failed",
+            "message": str(error)
+        }
+
+
+# Trigger backend news refresh when dashboard opens
+news_refresh_result = trigger_news_refresh()
+
 
 # Palette
 GOLD = "#E6B84C"
