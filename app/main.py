@@ -12,7 +12,10 @@ from src.database import (
     get_connection,
 )
 
-from src.ingestion.market_feed import update_gold_price
+from src.ingestion.market_feed import (
+    update_gold_price,
+    rebuild_gold_volatility,
+)
 
 
 # ─────────────────────────── APP CONFIG ──────────────────────
@@ -31,11 +34,32 @@ VOLATILITY_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 
 # ─────────────────────────── NEWS CONFIG ──────────────────────
 
-NEWS_REFRESH_INTERVAL = 1800  # 30 minutes
+NEWS_REFRESH_INTERVAL = 1800
 
 last_news_refresh = 0
 news_refresh_running = False
 news_refresh_status = "Not started"
+
+
+# ─────────────────────────── VOLATILITY HELPER ────────────────
+
+def refresh_volatility_dataset():
+    """
+    Rebuild volatility data from the SQLite database.
+    This works even when the live price provider is unavailable.
+    """
+
+    try:
+        refreshed = rebuild_gold_volatility()
+
+        if not refreshed or not VOLATILITY_PATH.exists():
+            raise RuntimeError("Volatility dataset could not be rebuilt.")
+
+        return True
+
+    except Exception as error:
+        print("Volatility rebuild failed:", error)
+        raise
 
 
 # ─────────────────────────── NEWS PIPELINE ────────────────────
@@ -51,7 +75,6 @@ def refresh_news_pipeline():
     news_refresh_running = True
 
     try:
-        # Import only when news refresh is requested
         from src.ingestion.news_pipeline import collect_news
         from src.intelligence.classify_articles import classify_articles
 
@@ -79,6 +102,12 @@ def refresh_news_pipeline():
 def initialize_database():
     create_table()
     restore_gold_prices()
+
+    try:
+        refresh_volatility_dataset()
+        print("Volatility dataset initialized successfully.")
+    except Exception as error:
+        print("Startup volatility rebuild failed:", error)
 
     print("AURUM database initialized successfully.")
 
@@ -134,11 +163,6 @@ def predict_gold_risk():
         if not MODEL_PATH.exists():
             raise FileNotFoundError("Risk model not found.")
 
-        if not VOLATILITY_PATH.exists():
-            raise FileNotFoundError(
-                "Gold volatility dataset not found."
-            )
-
         refresh = update_gold_price()
 
         latest_gold = get_latest_gold_price()
@@ -146,11 +170,13 @@ def predict_gold_risk():
         if latest_gold is None:
             raise ValueError("No gold price records found.")
 
-        # Load existing trained model
+        # Rebuild using stored database records,
+        # regardless of live API refresh status.
+        refresh_volatility_dataset()
+
         saved_model = joblib.load(MODEL_PATH)
         model = saved_model["model"]
 
-        # Load volatility dataset
         gold_df = pd.read_csv(VOLATILITY_PATH)
 
         gold_df["rolling_volatility"] = pd.to_numeric(
@@ -250,21 +276,27 @@ def get_gold_volatility():
 
     refresh = update_gold_price()
 
-    if not VOLATILITY_PATH.exists():
+    try:
+        # Always rebuild from the database, even if XAUS fails.
+        refresh_volatility_dataset()
+
+        df = pd.read_csv(VOLATILITY_PATH)
+
+        df = df.tail(365).copy()
+        df = df.astype(object).where(pd.notna(df), None)
+
+        return {
+            "records": df.to_dict(orient="records"),
+            "refresh_status": refresh["status"],
+            "csv_refreshed": True
+        }
+
+    except Exception as error:
         raise HTTPException(
-            status_code=404,
-            detail="Gold volatility dataset not found."
+            status_code=500,
+            detail=f"Unable to load volatility data: {error}"
         )
 
-    df = pd.read_csv(VOLATILITY_PATH)
-
-    df = df.tail(365).copy()
-    df = df.astype(object).where(pd.notna(df), None)
-
-    return {
-        "records": df.to_dict(orient="records"),
-        "refresh_status": refresh["status"]
-    }
 
 # ─────────────────────────── LATEST NEWS ──────────────────────
 
