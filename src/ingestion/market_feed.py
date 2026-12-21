@@ -2,7 +2,6 @@
 import os
 import time
 import math
-import sqlite3
 import requests
 import pandas as pd
 import numpy as np
@@ -27,9 +26,8 @@ _last_fetch_time = 0
 _last_result = None
 
 
-
 def rebuild_gold_volatility():
-    """Rebuild daily gold volatility from the shared SQLite database."""
+    """Rebuild daily gold volatility from the SQLite database."""
 
     conn = get_connection()
 
@@ -39,28 +37,44 @@ def rebuild_gold_volatility():
             SELECT timestamp, price
             FROM gold_prices
             WHERE symbol = 'XAUUSD'
+            ORDER BY timestamp
             """,
             conn
         )
     finally:
         conn.close()
 
+    print("DEBUG - Database path:", DB_PATH)
+    print("DEBUG - Raw XAUUSD records:", len(df))
+
     if df.empty:
         print("No XAUUSD records available.")
         return False
 
+    print("DEBUG - Latest raw database records:")
+    print(df.tail(5).to_string(index=False))
+
     df["timestamp"] = pd.to_datetime(
-        df["timestamp"], errors="coerce", utc=True
+        df["timestamp"],
+        errors="coerce",
+        utc=True
     )
+
     df["price"] = pd.to_numeric(
-        df["price"], errors="coerce"
+        df["price"],
+        errors="coerce"
     )
+
+    print("DEBUG - Invalid timestamps:", df["timestamp"].isna().sum())
+    print("DEBUG - Invalid prices:", df["price"].isna().sum())
 
     df = df.dropna(subset=["timestamp", "price"])
 
     if df.empty:
         print("No valid XAUUSD records.")
         return False
+
+    print("DEBUG - Latest valid timestamp:", df["timestamp"].max())
 
     # One latest price per UTC calendar day
     df["date"] = df["timestamp"].dt.floor("D")
@@ -91,11 +105,14 @@ def rebuild_gold_volatility():
     print("Volatility CSV rebuilt.")
     print("Total daily records:", len(daily))
     print("Latest date:", daily["date"].iloc[-1])
+    print("Latest volatility records:")
+    print(daily.tail(5).to_string(index=False))
 
     return True
 
+
 def update_gold_price(force=False):
-    """Fetch the latest spot price, save it, and refresh volatility data."""
+    """Fetch latest spot price, save it, and refresh volatility data."""
 
     global _last_fetch_time, _last_result
 
@@ -188,6 +205,8 @@ def update_gold_price(force=False):
 
         _last_fetch_time = time.monotonic()
         _last_result = result
+
+        print("Gold price update failed:", error)
 
         return result
 
