@@ -248,6 +248,8 @@ def trigger_news_refresh(background_tasks: BackgroundTasks):
 @app.get("/gold/volatility")
 def get_gold_volatility():
 
+    refresh = update_gold_price()
+
     if not VOLATILITY_PATH.exists():
         raise HTTPException(
             status_code=404,
@@ -260,9 +262,9 @@ def get_gold_volatility():
     df = df.astype(object).where(pd.notna(df), None)
 
     return {
-        "records": df.to_dict(orient="records")
+        "records": df.to_dict(orient="records"),
+        "refresh_status": refresh["status"]
     }
-
 
 # ─────────────────────────── LATEST NEWS ──────────────────────
 
