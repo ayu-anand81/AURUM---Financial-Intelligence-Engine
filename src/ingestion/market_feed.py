@@ -27,27 +27,21 @@ _last_fetch_time = 0
 _last_result = None
 
 
-def rebuild_gold_volatility():
-    """Rebuild the volatility CSV using the original methodology."""
 
-    conn = sqlite3.connect(DB_PATH)
+def rebuild_gold_volatility():
+    """Rebuild daily gold volatility from the shared SQLite database."""
+
+    conn = get_connection()
 
     try:
-        query = """
-        SELECT timestamp, price
-        FROM gold_prices
-        WHERE symbol = 'XAUUSD'
-        ORDER BY timestamp
-        """
-
-        df = pd.read_sql_query(query, conn)
-
-        print("LATEST XAUUSD RECORDS:")
-        print(df.tail(5).to_string(index=False))
-        print("DEBUG - DB records:", len(df))
-        print("DEBUG - Latest DB timestamp:", df["timestamp"].max())
-        print("DEBUG - Database path:", DB_PATH)
-
+        df = pd.read_sql_query(
+            """
+            SELECT timestamp, price
+            FROM gold_prices
+            WHERE symbol = 'XAUUSD'
+            """,
+            conn
+        )
     finally:
         conn.close()
 
@@ -58,24 +52,27 @@ def rebuild_gold_volatility():
     df["timestamp"] = pd.to_datetime(
         df["timestamp"], errors="coerce", utc=True
     )
-
     df["price"] = pd.to_numeric(
         df["price"], errors="coerce"
     )
 
     df = df.dropna(subset=["timestamp", "price"])
 
-    # Keep the latest available price for each UTC calendar date
-    df["date"] = df["timestamp"].dt.normalize()
+    if df.empty:
+        print("No valid XAUUSD records.")
+        return False
+
+    # One latest price per UTC calendar day
+    df["date"] = df["timestamp"].dt.floor("D")
 
     daily = (
         df.sort_values("timestamp")
-        .drop_duplicates("date", keep="last")
-        .set_index("date")[["price"]]
-        .sort_index()
+        .groupby("date", as_index=False)
+        .last()[["date", "price"]]
+        .sort_values("date")
+        .reset_index(drop=True)
     )
 
-    # Preserve the original calculations
     daily["daily_return"] = daily["price"].pct_change()
 
     daily["rolling_volatility"] = (
@@ -86,19 +83,16 @@ def rebuild_gold_volatility():
         * 100
     )
 
-    daily = daily.reset_index()
     daily["date"] = daily["date"].dt.strftime("%Y-%m-%d")
 
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     daily.to_csv(OUTPUT_PATH, index=False)
 
-    print("Gold volatility CSV refreshed.")
-    print("Daily records:", len(daily))
-    print("Latest records:")
-    print(daily.tail(3))
+    print("Volatility CSV rebuilt.")
+    print("Total daily records:", len(daily))
+    print("Latest date:", daily["date"].iloc[-1])
 
     return True
-
 
 def update_gold_price(force=False):
     """Fetch the latest spot price, save it, and refresh volatility data."""
