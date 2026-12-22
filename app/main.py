@@ -4,6 +4,7 @@ from pathlib import Path
 import pandas as pd
 import joblib
 import time
+import threading
 
 from src.database import (
     create_table,
@@ -32,7 +33,7 @@ MODEL_PATH = PROJECT_ROOT / "models" / "risk_model.pkl"
 VOLATILITY_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 
 
-# ─────────────────────────── NEWS CONFIG ──────────────────────
+# ─────────────────────────── NEWS CONFIG ─────────────────────
 
 NEWS_REFRESH_INTERVAL = 1800
 
@@ -40,13 +41,15 @@ last_news_refresh = 0
 news_refresh_running = False
 news_refresh_status = "Not started"
 
+# Database initialization status
+database_initialization_status = "Not started"
 
-# ─────────────────────────── VOLATILITY HELPER ────────────────
+
+# ─────────────────────────── VOLATILITY HELPER ───────────────
 
 def refresh_volatility_dataset():
     """
     Rebuild volatility data from the PostgreSQL database.
-    Works even when the live price provider is unavailable.
     """
 
     try:
@@ -62,7 +65,28 @@ def refresh_volatility_dataset():
         raise
 
 
-# ─────────────────────────── NEWS PIPELINE ────────────────────
+# ─────────────────────────── BACKGROUND INITIALIZATION ───────
+
+def background_initialization():
+    global database_initialization_status
+
+    try:
+        print("Starting background database initialization...")
+
+        restore_gold_prices()
+        print("Gold price restoration completed.")
+
+        refresh_volatility_dataset()
+        print("Volatility dataset initialized successfully.")
+
+        database_initialization_status = "Completed"
+
+    except Exception as error:
+        database_initialization_status = f"Failed: {error}"
+        print("Background initialization failed:", error)
+
+
+# ─────────────────────────── NEWS PIPELINE ───────────────────
 
 def refresh_news_pipeline():
     global last_news_refresh
@@ -96,20 +120,27 @@ def refresh_news_pipeline():
         news_refresh_running = False
 
 
-# ─────────────────────────── STARTUP ──────────────────────────
+# ─────────────────────────── STARTUP ─────────────────────────
 
 @app.on_event("startup")
 def initialize_database():
-    create_table()
-    restore_gold_prices()
+
+    global database_initialization_status
 
     try:
-        refresh_volatility_dataset()
-        print("Volatility dataset initialized successfully.")
-    except Exception as error:
-        print("Startup volatility rebuild failed:", error)
+        create_table()
+        database_initialization_status = "Initializing"
 
-    print("AURUM database initialized successfully.")
+        threading.Thread(
+            target=background_initialization,
+            daemon=True
+        ).start()
+
+        print("AURUM API startup completed.")
+
+    except Exception as error:
+        database_initialization_status = f"Failed: {error}"
+        print("Database table initialization failed:", error)
 
 
 # ─────────────────────────── HOME ─────────────────────────────
@@ -117,7 +148,8 @@ def initialize_database():
 @app.get("/")
 def home():
     return {
-        "message": "Welcome to the Financial Intelligence Engine API!"
+        "message": "Welcome to the Financial Intelligence Engine API!",
+        "database_status": database_initialization_status
     }
 
 
@@ -126,9 +158,8 @@ def home():
 @app.get("/gold/latest")
 def latest_gold_price():
 
-    refresh = update_gold_price()
-
     try:
+        refresh = update_gold_price()
         result = get_latest_gold_price()
 
         if result is None:
@@ -154,7 +185,7 @@ def latest_gold_price():
         )
 
 
-# ─────────────────────────── RISK PREDICTION ──────────────────
+# ─────────────────────────── RISK PREDICTION ─────────────────
 
 @app.get("/risk/predict")
 def predict_gold_risk():
@@ -164,7 +195,6 @@ def predict_gold_risk():
             raise FileNotFoundError("Risk model not found.")
 
         refresh = update_gold_price()
-
         latest_gold = get_latest_gold_price()
 
         if latest_gold is None:
@@ -206,44 +236,29 @@ def predict_gold_risk():
         return {
             "model": saved_model["model_name"],
             "target": "Future gold volatility (next 5 trading days)",
-
             "latest_gold_price": latest_gold["price"],
             "gold_price_date": latest_gold["date"],
-
-            "current_volatility": round(
-                current_volatility, 4
-            ),
-
+            "current_volatility": round(current_volatility, 4),
             "predicted_future_volatility": round(
                 predicted_volatility, 4
             ),
-
             "unit": "Annualized volatility (%)",
-
-            "price_source": "XAUS API / Gold database",
+            "price_source": "XAU API / Gold database",
             "volatility_source": "gold_volatility.csv",
-
             "price_refresh_status": refresh["status"],
-
             "status": (
                 "Experimental prediction; not a calibrated risk score."
             )
         }
 
     except FileNotFoundError as error:
-        raise HTTPException(
-            status_code=404,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=404, detail=str(error))
 
     except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=500, detail=str(error))
 
 
-# ─────────────────────────── NEWS REFRESH ─────────────────────
+# ─────────────────────────── NEWS REFRESH ────────────────────
 
 @app.post("/news/refresh")
 def trigger_news_refresh(background_tasks: BackgroundTasks):
@@ -267,14 +282,13 @@ def trigger_news_refresh(background_tasks: BackgroundTasks):
     }
 
 
-# ─────────────────────────── VOLATILITY DATA ──────────────────
+# ─────────────────────────── VOLATILITY DATA ────────────────
 
 @app.get("/gold/volatility")
 def get_gold_volatility():
 
-    refresh = update_gold_price()
-
     try:
+        refresh = update_gold_price()
         refresh_volatility_dataset()
 
         df = pd.read_csv(VOLATILITY_PATH)
@@ -295,7 +309,7 @@ def get_gold_volatility():
         )
 
 
-# ─────────────────────────── LATEST NEWS ──────────────────────
+# ─────────────────────────── LATEST NEWS ────────────────────
 
 @app.get("/news/latest")
 def get_latest_news(limit: int = 100):
