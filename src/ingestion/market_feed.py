@@ -13,7 +13,6 @@ from src.database import get_connection, insert_gold_prices
 load_dotenv()
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = PROJECT_ROOT / "data" / "financial_data.db"
 OUTPUT_PATH = PROJECT_ROOT / "data" / "gold_volatility.csv"
 
 API_URL = "https://xaus.com/api/v1/spot"
@@ -27,24 +26,20 @@ _last_result = None
 
 
 def rebuild_gold_volatility():
-    """Rebuild daily gold volatility from the SQLite database."""
+    """Rebuild daily gold volatility from the PostgreSQL database."""
 
-    conn = get_connection()
-
-    try:
-        df = pd.read_sql_query(
+    with get_connection() as conn:
+        rows = conn.execute(
             """
             SELECT timestamp, price
             FROM gold_prices
             WHERE symbol = 'XAUUSD'
             ORDER BY timestamp
-            """,
-            conn
-        )
-    finally:
-        conn.close()
+            """
+        ).fetchall()
 
-    print("DEBUG - Database path:", DB_PATH)
+    df = pd.DataFrame(rows)
+
     print("DEBUG - Raw XAUUSD records:", len(df))
 
     if df.empty:
@@ -56,7 +51,7 @@ def rebuild_gold_volatility():
 
     df["timestamp"] = pd.to_datetime(
         df["timestamp"],
-        format = 'mixed',
+        format="mixed",
         errors="coerce",
         utc=True
     )
@@ -163,23 +158,18 @@ def update_gold_price(force=False):
             _last_result = result
             return result
 
-        conn = get_connection()
-
-        try:
+        with get_connection() as conn:
             cursor = conn.execute(
                 """
-                INSERT OR IGNORE INTO gold_prices
+                INSERT INTO gold_prices
                 (symbol, timestamp, price)
-                VALUES (?, ?, ?)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (symbol, timestamp) DO NOTHING
                 """,
                 ("XAUUSD", timestamp, price)
             )
 
-            conn.commit()
             inserted = cursor.rowcount > 0
-
-        finally:
-            conn.close()
 
         csv_refreshed = rebuild_gold_volatility()
 
