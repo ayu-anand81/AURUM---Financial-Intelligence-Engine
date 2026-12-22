@@ -56,6 +56,7 @@ def rebuild_gold_volatility():
 
     df["timestamp"] = pd.to_datetime(
         df["timestamp"],
+        format = 'mixed',
         errors="coerce",
         utc=True
     )
