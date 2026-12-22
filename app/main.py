@@ -45,8 +45,8 @@ news_refresh_status = "Not started"
 
 def refresh_volatility_dataset():
     """
-    Rebuild volatility data from the SQLite database.
-    This works even when the live price provider is unavailable.
+    Rebuild volatility data from the PostgreSQL database.
+    Works even when the live price provider is unavailable.
     """
 
     try:
@@ -170,8 +170,6 @@ def predict_gold_risk():
         if latest_gold is None:
             raise ValueError("No gold price records found.")
 
-        # Rebuild using stored database records,
-        # regardless of live API refresh status.
         refresh_volatility_dataset()
 
         saved_model = joblib.load(MODEL_PATH)
@@ -277,7 +275,6 @@ def get_gold_volatility():
     refresh = update_gold_price()
 
     try:
-        # Always rebuild from the database, even if XAUS fails.
         refresh_volatility_dataset()
 
         df = pd.read_csv(VOLATILITY_PATH)
@@ -325,14 +322,11 @@ def get_latest_news(limit: int = 100):
             LEFT JOIN article_sentiments s
                 ON a.id = s.article_id
             ORDER BY a.published DESC
-            LIMIT ?
+            LIMIT %s
         """
 
-        df = pd.read_sql_query(
-            query,
-            conn,
-            params=(limit,)
-        )
+        rows = conn.execute(query, (limit,)).fetchall()
+        df = pd.DataFrame(rows)
 
         df = df.astype(object).where(pd.notna(df), None)
 
